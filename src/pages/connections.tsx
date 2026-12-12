@@ -30,11 +30,9 @@ import {
   ConnectionDetail,
   ConnectionDetailRef,
 } from '@/components/connection/connection-detail'
-import { ConnectionRowItem } from '@/components/connection/connection-row-item'
-import {
-  getConnectionStartTime,
-  useConnectionRowViews,
-} from '@/components/connection/connection-row-view'
+import { VisibleConnectionRowItem } from '@/components/connection/connection-row-item'
+import { getConnectionStartTime } from '@/components/connection/connection-row-view'
+import type { ConnectionRuleKind } from '@/components/connection/connection-rule'
 import { ConnectionTable } from '@/components/connection/connection-table'
 import { useConnectionData } from '@/hooks/use-connection-data'
 import { useConnectionSetting } from '@/hooks/use-connection-setting'
@@ -51,9 +49,10 @@ const ORDER_OPTIONS = [
     id: 'default',
     labelKey: 'connections.components.order.default',
     fn: (list: IConnectionsItem[]) =>
-      list.sort(
-        (a, b) => getConnectionStartTime(b) - getConnectionStartTime(a),
-      ),
+      list
+        .map((item) => ({ item, startTime: getConnectionStartTime(item) }))
+        .sort((a, b) => b.startTime - a.startTime)
+        .map(({ item }) => item),
   },
   {
     id: 'uploadSpeed',
@@ -71,6 +70,10 @@ const ORDER_OPTIONS = [
 
 type OrderKey = (typeof ORDER_OPTIONS)[number]['id']
 
+type NetworkFilter = 'all' | 'tcp' | 'udp'
+
+let savedNetworkFilter: NetworkFilter = 'all'
+
 const orderFunctionMap = ORDER_OPTIONS.reduce<Record<OrderKey, OrderFunc>>(
   (acc, option) => {
     acc[option.id] = option.fn
@@ -86,6 +89,9 @@ const ConnectionsPage = () => {
   const { searchState, match, onSearch } = usePageSearch('connections')
   const hasSearch = searchState.text.length > 0
   const [curOrderOpt, setCurOrderOpt] = useState<OrderKey>('default')
+  const [networkFilter, setNetworkFilter] =
+    useState<NetworkFilter>(savedNetworkFilter)
+  const hasFilter = networkFilter !== 'all'
   const [connectionsType, setConnectionsType] = useState<'active' | 'closed'>(
     'active',
   )
@@ -112,24 +118,36 @@ const ConnectionsPage = () => {
   const filterConn = useMemo(() => {
     const orderFunc = orderFunctionMap[curOrderOpt]
 
-    if (isTableLayout && !hasSearch) return selectedConnections
-    if (!hasSearch) return orderFunc([...selectedConnections])
+    if (isTableLayout && !hasSearch && !hasFilter) return selectedConnections
+    if (!hasSearch && !hasFilter) return orderFunc([...selectedConnections])
 
     const matchConns = selectedConnections.filter((conn) => {
-      const { host, destinationIP, process } = conn.metadata
+      const { host, destinationIP, process, network } = conn.metadata
+      if (networkFilter !== 'all' && network !== networkFilter) return false
       return (
-        match(host || '') || match(destinationIP || '') || match(process || '')
+        !hasSearch ||
+        match(host || '') ||
+        match(destinationIP || '') ||
+        match(process || '')
       )
     })
 
     return orderFunc ? orderFunc(matchConns) : matchConns
-  }, [selectedConnections, isTableLayout, hasSearch, match, curOrderOpt])
-
-  const displayRows = useConnectionRowViews(
-    isTableLayout ? EMPTY_CONNECTIONS : filterConn,
-  )
+  }, [
+    selectedConnections,
+    isTableLayout,
+    hasSearch,
+    hasFilter,
+    networkFilter,
+    match,
+    curOrderOpt,
+  ])
 
   const detailRef = useRef<ConnectionDetailRef>(null!)
+  const filterConnRef = useRef(filterConn)
+  filterConnRef.current = filterConn
+  const connectionsTypeRef = useRef(connectionsType)
+  connectionsTypeRef.current = connectionsType
 
   const selectConnectionsType = useCallback(
     (type: 'active' | 'closed') => {
@@ -142,13 +160,17 @@ const ConnectionsPage = () => {
   )
 
   const showDetailById = useCallback(
-    (id: string) => {
-      const connection = filterConn.find((item) => item.id === id)
+    (id: string, preferredKind: ConnectionRuleKind = 'domain') => {
+      const connection = filterConnRef.current.find((item) => item.id === id)
       if (connection) {
-        detailRef.current?.open(connection, connectionsType === 'closed')
+        detailRef.current?.open(
+          connection,
+          connectionsTypeRef.current === 'closed',
+          preferredKind,
+        )
       }
     },
-    [connectionsType, filterConn],
+    [],
   )
 
   const onCloseAll = useLockFn(() =>
@@ -255,6 +277,24 @@ const ConnectionsPage = () => {
             ))}
           </BaseStyledSelect>
         )}
+        <BaseStyledSelect
+          style={{ width: 80 }}
+          value={networkFilter}
+          onChange={(e) => {
+            savedNetworkFilter = e.target.value as NetworkFilter
+            setNetworkFilter(savedNetworkFilter)
+          }}
+        >
+          <MenuItem value="all">
+            <span style={{ fontSize: 14 }}>All</span>
+          </MenuItem>
+          <MenuItem value="tcp">
+            <span style={{ fontSize: 14 }}>TCP</span>
+          </MenuItem>
+          <MenuItem value="udp">
+            <span style={{ fontSize: 14 }}>UDP</span>
+          </MenuItem>
+        </BaseStyledSelect>
         <Box
           sx={{
             flex: 1,
@@ -297,11 +337,11 @@ const ConnectionsPage = () => {
       ) : (
         <VirtualList
           key={connectionsType}
-          count={displayRows.length}
+          count={filterConn.length}
           estimateSize={56}
           renderItem={(i) => (
-            <ConnectionRowItem
-              row={displayRows[i]}
+            <VisibleConnectionRowItem
+              connection={filterConn[i]}
               closed={connectionsType === 'closed'}
               onShowDetail={showDetailById}
             />

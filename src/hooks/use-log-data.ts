@@ -12,6 +12,9 @@ const FLUSH_DELAY_MS = 50
 type LogType = ILogItem['type']
 
 const DEFAULT_LOG_TYPES: LogType[] = ['debug', 'info', 'warning', 'error']
+// Shared empty fallback: a fresh [] would give `refresh` a new identity on
+// every render and re-run the snapshot effect while logs stream.
+const EMPTY_LOGS: ILogItem[] = []
 const LOG_LEVEL_FILTERS: Record<LogLevel, LogType[]> = {
   DEBUG: DEFAULT_LOG_TYPES,
   INFO: ['info', 'warning', 'error'],
@@ -46,7 +49,8 @@ const appendLogs = (
   return base.slice(dropFromBase).concat(incoming)
 }
 
-export const useLogData = () => {
+export const useLogData = (options?: { enabled?: boolean }) => {
+  const enabled = options?.enabled ?? true
   const [clashLog] = useClashLog()
   const enableLog = clashLog.enable
   const logLevel = clashLog.logLevel.toUpperCase() as LogLevel
@@ -54,8 +58,8 @@ export const useLogData = () => {
   const hasLoadedInitialLogsRef = useRef(false)
 
   const { response, refresh, setData } = useMihomoWsSubscription<ILogItem[]>({
-    subscriptionKey: enableLog ? 'getClashLog' : null,
-    fallbackData: [],
+    subscriptionKey: enableLog && enabled ? 'getClashLog' : null,
+    fallbackData: EMPTY_LOGS,
     connect: () => MihomoWebSocket.connect_logs(logLevel),
     setupHandlers: ({ next, scheduleReconnect, isMounted }) => {
       let flushTimer: ReturnType<typeof setTimeout> | null = null
