@@ -18,6 +18,10 @@ jobs:
         with:
           ref: dev-mine
           fetch-depth: 0
+          # GITHUB_TOKEN cannot push workflow-file changes (Upstream edits
+          # .github/workflows/*), so authenticate with a PAT that has
+          # Contents and Workflows write access to this fork.
+          token: ${{ secrets.SYNC_TOKEN }}
 
       - name: Configure git
         run: |
