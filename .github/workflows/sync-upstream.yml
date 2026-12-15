@@ -39,3 +39,33 @@ jobs:
         run: |
           git merge --no-edit upstream/dev
           git push origin HEAD:dev-mine
+
+      - name: Rebase release-fixes onto latest upstream release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="$(gh api repos/clash-verge-rev/clash-verge-rev/releases/latest --jq .tag_name)"
+          if [ -z "$tag" ] || [ "$tag" = "null" ]; then
+            echo "Could not resolve the latest upstream release tag" >&2
+            exit 1
+          fi
+          git fetch upstream "+refs/tags/$tag:refs/tags/$tag"
+          git fetch origin "+refs/heads/release-fixes:refs/remotes/origin/release-fixes"
+          old_sha="$(git rev-parse origin/release-fixes)"
+          if git merge-base --is-ancestor "$tag" "$old_sha"; then
+            echo "release-fixes already contains $tag; nothing to do."
+            exit 0
+          fi
+          if ! base="$(git merge-base "$tag" "$old_sha")"; then
+            echo "No common history between $tag and release-fixes" >&2
+            exit 1
+          fi
+          git checkout -B release-fixes "$old_sha"
+          if ! git rebase --onto "$tag" "$base"; then
+            git rebase --abort || true
+            echo "Rebasing release-fixes onto $tag hit conflicts; rebase it manually." >&2
+            exit 1
+          fi
+          git push --force-with-lease=refs/heads/release-fixes:"$old_sha" origin HEAD:refs/heads/release-fixes
+          echo "Rebased release-fixes onto $tag and force-pushed." >> "$GITHUB_STEP_SUMMARY"
